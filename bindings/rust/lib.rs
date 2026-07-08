@@ -18,6 +18,9 @@
 
 use tree_sitter::Language;
 
+#[path = "../../src/format/mod.rs"]
+mod format;
+
 extern "C" {
     fn tree_sitter_oml() -> Language;
 }
@@ -35,14 +38,34 @@ pub fn language() -> Language {
 pub const NODE_TYPES: &str = include_str!("../../src/node-types.json");
 
 pub const HIGHLIGHTS_QUERY: &str = include_str!("../../queries/highlights.scm");
+pub const COMPLETION_BUNDLE: &str = include_str!("../../completions/completion.bundle.json");
+pub const EDITOR_ASSET_MANIFEST: &str = include_str!("../../editor/asset-manifest.json");
+
+pub use format::{format, format_or_original, format_with_indent, OmlFormatError, OmlFormatter};
 
 #[cfg(test)]
 mod tests {
+    use tree_sitter::Query;
+
     #[test]
     fn test_can_load_grammar() {
         let mut parser = tree_sitter::Parser::new();
         parser
             .set_language(&super::language())
             .expect("Error loading OML grammar");
+    }
+
+    #[test]
+    fn test_highlights_query_compiles() {
+        Query::new(&super::language(), super::HIGHLIGHTS_QUERY)
+            .expect("highlights query should compile");
+    }
+
+    #[test]
+    fn test_editor_assets_exported() {
+        assert!(super::COMPLETION_BUNDLE.contains("\"language\": \"oml\""));
+        assert!(super::EDITOR_ASSET_MANIFEST.contains("\"language_id\": \"oml\""));
+        assert!(super::EDITOR_ASSET_MANIFEST.contains("\"parser_wasm\": \"editor/wasm/tree-sitter-oml.wasm\""));
+        assert!(super::EDITOR_ASSET_MANIFEST.contains("\"completion_bundle\": \"completions/completion.bundle.json\""));
     }
 }
