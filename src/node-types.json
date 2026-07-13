@@ -694,7 +694,6 @@
   {
     "type": "source_file",
     "named": true,
-    "root": true,
     "fields": {},
     "children": {
       "multiple": true,
@@ -1239,8 +1238,7 @@
   },
   {
     "type": "comment",
-    "named": true,
-    "extra": true
+    "named": true
   },
   {
     "type": "contains",
@@ -1424,11 +1422,11 @@
   },
   {
     "type": "path",
-    "named": true
+    "named": false
   },
   {
     "type": "path",
-    "named": false
+    "named": true
   },
   {
     "type": "pipe",
