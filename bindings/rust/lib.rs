@@ -65,7 +65,9 @@ mod tests {
     fn test_editor_assets_exported() {
         assert!(super::COMPLETION_BUNDLE.contains("\"language\": \"oml\""));
         assert!(super::EDITOR_ASSET_MANIFEST.contains("\"language_id\": \"oml\""));
-        assert!(super::EDITOR_ASSET_MANIFEST.contains("\"parser_wasm\": \"editor/wasm/tree-sitter-oml.wasm\""));
-        assert!(super::EDITOR_ASSET_MANIFEST.contains("\"completion_bundle\": \"completions/completion.bundle.json\""));
+        assert!(super::EDITOR_ASSET_MANIFEST
+            .contains("\"parser_wasm\": \"editor/wasm/tree-sitter-oml.wasm\""));
+        assert!(super::EDITOR_ASSET_MANIFEST
+            .contains("\"completion_bundle\": \"completions/completion.bundle.json\""));
     }
 }
