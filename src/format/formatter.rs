@@ -188,6 +188,25 @@ fn tokenize(input: &str) -> Result<Vec<Token>, OmlFormatError> {
             continue;
         }
 
+        // Handle compound comparison operators: <=, >=, !=, <>
+        if ch == '<' || ch == '>' || ch == '!' {
+            let next_ch = iter.peek().map(|(_, c)| *c);
+            let is_compound = matches!(
+                (ch, next_ch),
+                ('<', Some('=')) | ('<', Some('>')) | ('>', Some('=')) | ('!', Some('='))
+            );
+            if is_compound {
+                let op_text = format!("{}{}", ch, next_ch.unwrap());
+                tokens.push(Token {
+                    kind: TokenKind::Word,
+                    text: op_text,
+                    line,
+                });
+                iter.next();
+                continue;
+            }
+        }
+
         match ch {
             '(' => {
                 tokens.push(symbol_token(Symbol::LParen, "(", line));
@@ -766,5 +785,16 @@ values : obj = object {
     #[test]
     fn formats_nginx_adm_sample() {
         assert_eq!(format(NGINX_ADM_OML_INPUT).unwrap(), NGINX_ADM_OML_EXPECTED);
+    }
+
+    #[test]
+    fn preserves_sql_comparison_operators() {
+        let input = "name : test\n---\n__sip_int = pipe @sip | ip4_to_int;\n__sip_company_name_net = select org_name from v_network_segment where ip_start_int <= @__sip_int and ip_end_int >= @__sip_int;\nsip_company_name = take(option:[sip_company_name, __sip_company_name_net]);\n";
+        let output = format(input).unwrap();
+        // <= and >= should NOT be split into < = and > =
+        assert!(!output.contains("< ="), "<= should not become < =");
+        assert!(!output.contains("> ="), ">= should not become > =");
+        assert!(output.contains("<= "), "<= should be preserved");
+        assert!(output.contains(">= "), ">= should be preserved");
     }
 }
