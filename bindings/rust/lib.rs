@@ -45,7 +45,9 @@ pub use format::{format, format_or_original, format_with_indent, OmlFormatError,
 
 #[cfg(test)]
 mod tests {
-    use tree_sitter::Query;
+    use std::collections::HashSet;
+
+    use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator};
 
     #[test]
     fn test_can_load_grammar() {
@@ -59,6 +61,108 @@ mod tests {
     fn test_highlights_query_compiles() {
         Query::new(&super::language(), super::HIGHLIGHTS_QUERY)
             .expect("highlights query should compile");
+    }
+
+    #[test]
+    fn test_highlights_multiline_rules_and_type_annotations() {
+        let source = b"name : fw_botnet_log\nrule :\n    sxf_firewall/fw_botnet_log\n    sxf_firewall/fw_botnet_log_v2\n---\n__sip: ip = read(sip);\n";
+        let language = super::language();
+        let mut parser = Parser::new();
+        parser
+            .set_language(&language)
+            .expect("Error loading OML grammar");
+        let tree = parser.parse(source, None).expect("source should parse");
+        assert!(!tree.root_node().has_error());
+
+        let query = Query::new(&language, super::HIGHLIGHTS_QUERY)
+            .expect("highlights query should compile");
+        let capture_names = query.capture_names();
+        let mut cursor = QueryCursor::new();
+        let mut captures = cursor.captures(&query, tree.root_node(), &source[..]);
+        let mut rule_paths = Vec::new();
+        let mut typed_ip = false;
+
+        while let Some((query_match, capture_index)) = captures.next() {
+            let capture = query_match.captures[*capture_index];
+            let capture_name = capture_names[capture.index as usize];
+            let text = capture.node.utf8_text(source).expect("valid UTF-8");
+            if capture_name == "function" {
+                rule_paths.push(text);
+            }
+            if capture_name == "type.builtin" && text == "ip" {
+                typed_ip = true;
+            }
+        }
+
+        assert_eq!(
+            rule_paths,
+            [
+                "sxf_firewall/fw_botnet_log",
+                "sxf_firewall/fw_botnet_log_v2"
+            ]
+        );
+        assert!(typed_ip, "type annotations should use type.builtin");
+    }
+
+    #[test]
+    fn test_highlights_functions_sql_and_typed_values() {
+        let source = br#"name : highlight_test
+rule : oml/highlight_test
+---
+status: chars = read(level) | map_to("high");
+severity = match read(level) {
+    contains("high") => chars(crit);
+    _ => chars(info);
+};
+asset_name = select org_name from v_asset where ip = geo_lookup(read(sip));
+"#;
+        let language = super::language();
+        let mut parser = Parser::new();
+        parser
+            .set_language(&language)
+            .expect("Error loading OML grammar");
+        let tree = parser.parse(source, None).expect("source should parse");
+        assert!(!tree.root_node().has_error());
+
+        let query = Query::new(&language, super::HIGHLIGHTS_QUERY)
+            .expect("highlights query should compile");
+        let capture_names = query.capture_names();
+        let mut cursor = QueryCursor::new();
+        let mut captures = cursor.captures(&query, tree.root_node(), &source[..]);
+        let mut captured = HashSet::new();
+
+        while let Some((query_match, capture_index)) = captures.next() {
+            let capture = query_match.captures[*capture_index];
+            captured.insert((
+                capture
+                    .node
+                    .utf8_text(source)
+                    .expect("valid UTF-8")
+                    .to_string(),
+                capture_names[capture.index as usize].to_string(),
+            ));
+        }
+
+        for expected in [
+            ("map_to", "function.builtin"),
+            ("contains", "function.builtin"),
+            ("geo_lookup", "function"),
+            ("org_name", "property"),
+            ("ip", "property"),
+            ("v_asset", "type"),
+            ("crit", "constant"),
+            ("status", "property"),
+            ("chars", "type.builtin"),
+        ] {
+            assert!(
+                captured.contains(&(expected.0.to_string(), expected.1.to_string())),
+                "missing highlight capture {expected:?}"
+            );
+        }
+        assert!(
+            !captured.contains(&("crit".to_string(), "string.special".to_string())),
+            "plain typed values must not be parsed as paths"
+        );
     }
 
     #[test]

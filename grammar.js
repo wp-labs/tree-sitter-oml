@@ -41,7 +41,12 @@ module.exports = grammar({
       ),
 
     path: (_$) =>
-      token(prec(-1, /[a-zA-Z_\/][a-zA-Z0-9_.\/\-*]+/)),
+      token(
+        prec(
+          1,
+          /(?:\/[a-zA-Z0-9_.\/\-*]+|[a-zA-Z_][a-zA-Z0-9_\-*]*[.\/][a-zA-Z0-9_.\/\-*]+)/,
+        ),
+      ),
 
     // ── Static Blocks ──────────────────────────────────────────────
     static_block: ($) =>

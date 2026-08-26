@@ -401,6 +401,7 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
     let mut bracket_level = 0usize;
     let mut brace_level = 0usize;
     let mut just_had_blank_line = false;
+    let mut multiline_rule_values = 0usize;
 
     let mut i = 0usize;
     while i < tokens.len() {
@@ -527,10 +528,25 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
                 );
                 if next_is_bracket {
                     write_raw(&mut out, &mut line_empty, ":");
-                } else {
+                } else if is_rule_header_colon(tokens, i, paren_level, bracket_level, brace_level) {
                     if !out.ends_with(' ') && !out.ends_with('\n') {
                         write_raw(&mut out, &mut line_empty, " ");
                     }
+                    write_raw(&mut out, &mut line_empty, ":");
+                    let value_count = count_rule_values(tokens, i + 1);
+                    if value_count > 1 {
+                        newline(&mut out, &mut line_empty);
+                        multiline_rule_values = value_count;
+                    } else {
+                        write_raw(&mut out, &mut line_empty, " ");
+                    }
+                } else if is_header_colon(tokens, i, paren_level, bracket_level, brace_level) {
+                    if !out.ends_with(' ') && !out.ends_with('\n') {
+                        write_raw(&mut out, &mut line_empty, " ");
+                    }
+                    write_raw(&mut out, &mut line_empty, ":");
+                    write_raw(&mut out, &mut line_empty, " ");
+                } else {
                     write_raw(&mut out, &mut line_empty, ":");
                     write_raw(&mut out, &mut line_empty, " ");
                 }
@@ -558,6 +574,19 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
                 bracket_level = bracket_level.saturating_sub(1);
             }
             TokenKind::Word | TokenKind::StringLiteral => {
+                if multiline_rule_values > 0 {
+                    write_token(
+                        &mut out,
+                        &mut line_empty,
+                        indent + 1,
+                        indent_spaces,
+                        &token.text,
+                    );
+                    newline(&mut out, &mut line_empty);
+                    multiline_rule_values -= 1;
+                    i += 1;
+                    continue;
+                }
                 if !line_empty && needs_space_before(token, tokens.get(i.wrapping_sub(1))) {
                     write_raw(&mut out, &mut line_empty, " ");
                 }
@@ -579,6 +608,66 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
         out.push('\n');
     }
     out
+}
+
+fn is_header_colon(
+    tokens: &[Token],
+    index: usize,
+    paren_level: usize,
+    bracket_level: usize,
+    brace_level: usize,
+) -> bool {
+    paren_level == 0
+        && bracket_level == 0
+        && brace_level == 0
+        && matches!(
+            tokens
+                .get(index.wrapping_sub(1))
+                .map(|token| token.text.as_str()),
+            Some("name" | "rule" | "enable")
+        )
+}
+
+fn is_rule_header_colon(
+    tokens: &[Token],
+    index: usize,
+    paren_level: usize,
+    bracket_level: usize,
+    brace_level: usize,
+) -> bool {
+    is_header_colon(tokens, index, paren_level, bracket_level, brace_level)
+        && matches!(
+            tokens
+                .get(index.wrapping_sub(1))
+                .map(|token| token.text.as_str()),
+            Some("rule")
+        )
+}
+
+fn count_rule_values(tokens: &[Token], start: usize) -> usize {
+    tokens[start..]
+        .iter()
+        .enumerate()
+        .take_while(|(offset, token)| {
+            !matches!(token.kind, TokenKind::Symbol(Symbol::Separator))
+                && !is_header_start(tokens, start + offset)
+        })
+        .filter(|(_, token)| matches!(token.kind, TokenKind::Word | TokenKind::StringLiteral))
+        .count()
+}
+
+fn is_header_start(tokens: &[Token], index: usize) -> bool {
+    matches!(
+        tokens.get(index),
+        Some(Token {
+            kind: TokenKind::Word,
+            text,
+            ..
+        }) if matches!(text.as_str(), "name" | "rule" | "enable")
+    ) && matches!(
+        tokens.get(index + 1).map(|token| &token.kind),
+        Some(TokenKind::Symbol(Symbol::Colon))
+    )
 }
 
 fn is_top_level_header(
@@ -758,8 +847,8 @@ message = fmt(\"{}-{}\", @user, read(city));
 name : csv_example
 ---
 # comment
-values : obj = object {
-    cpu_free, memory_free : digit = read();
+values: obj = object {
+    cpu_free, memory_free: digit = read();
 };
 ";
         assert_eq!(format(input).unwrap(), expected);
@@ -769,7 +858,7 @@ values : obj = object {
     fn supports_custom_indent_and_fallback() {
         let input = "name : x\n---\na=read() { _ : chars(FALLBACK) } ;\n";
         let formatted = format_with_indent(input, 2).unwrap();
-        assert!(formatted.contains("  _ : chars(FALLBACK)"));
+        assert!(formatted.contains("  _: chars(FALLBACK)"));
         assert_eq!(
             format_or_original("name : x\n---\na = "),
             "name : x\n---\na = "
@@ -785,6 +874,23 @@ values : obj = object {
     #[test]
     fn formats_nginx_adm_sample() {
         assert_eq!(format(NGINX_ADM_OML_INPUT).unwrap(), NGINX_ADM_OML_EXPECTED);
+    }
+
+    #[test]
+    fn formats_multiple_rules_and_type_annotations() {
+        let input = "name:fw_botnet_log\nrule:sxf_firewall/fw_botnet_log sxf_firewall/fw_botnet_log_v2\n---\n__sip : ip=read(sip);\nprofiles=object{status=chars(not_available);};\n";
+        let expected = "\
+name : fw_botnet_log
+rule :
+    sxf_firewall/fw_botnet_log
+    sxf_firewall/fw_botnet_log_v2
+---
+__sip: ip = read(sip);
+profiles = object {
+    status = chars(not_available);
+};
+";
+        assert_eq!(format(input).unwrap(), expected);
     }
 
     #[test]
