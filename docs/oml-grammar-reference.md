@@ -42,20 +42,24 @@
 ## 顶层结构
 
 ```ebnf
-oml              = header, sep_line, [ static_blocks ], aggregate_items,
-                   [ sep_line, privacy_items ] ;
+oml              = header, sep_line, [ static_blocks ], body ;
+
+body             = item_sections | aggregate_items, [ sep_line, privacy_items ] ;
+item_sections    = item, { item } ;
+item             = "[[", item_key, "]]", aggregate_items ;
 
 header           = "name", ":", name, eol,
                    [ "rule", ":", rule_path, { rule_path }, eol ],
                    [ "enable", ":", ("true" | "false"), eol ] ;
 
-sep_line         = "---" ;
+sep_line         = "---", { "-" } ;           (* 至少 3 个 '-' *)
 
 static_blocks    = { "static", "{", static_item, { static_item }, "}" } ;
 static_item      = target, "=", eval, ";" ;
 
-name             = path ;                       (* 例如: test *)
-rule_path        = wild_path ;                  (* 例如: wpx/abc, wpx/efg *)
+name             = path ;                       (* 例如: test, nginx-1 *)
+rule_path        = wild_path ;                  (* 例如: wpx/abc, abc-1, /nginx/* *)
+item_key         = key_ident ;                  (* 例如: access；不得包含 '.' *)
 
 aggregate_items  = aggregate_item, { aggregate_item } ;
 aggregate_item   = target_list, "=", eval, ";" ;
@@ -600,6 +604,7 @@ OML 类型注解支持以下值（由 `DataType::from()` 解析）：
 | `time_2822` | RFC 2822 时间 |
 | `time_timestamp` | Unix 时间戳 |
 | `time_clf` | CLF 日志时间（Apache/Nginx） |
+| `time/clf` | CLF 日志时间（斜杠写法） |
 | `time/apache` | CLF 别名 |
 | `time/timestamp` | 时间戳别名 |
 | `time/rfc3339` | RFC 3339 别名 |

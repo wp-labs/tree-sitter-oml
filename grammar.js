@@ -13,8 +13,15 @@ module.exports = grammar({
         $.header,
         $.separator,
         repeat($.static_block),
-        repeat($.aggregate_item),
-        optional(seq($.separator, repeat($.privacy_item))),
+        choice(
+          // 新格式：一个 set 内 N 个 `[[item]]`，末尾允许一个可选分隔符
+          seq(repeat1($.item), optional($.separator)),
+          // 旧格式：裸 aggregate items，末尾可跟 privacy 配置
+          seq(
+            repeat($.aggregate_item),
+            optional(seq($.separator, repeat($.privacy_item))),
+          ),
+        ),
       ),
 
     // ── Comments ──────────────────────────────────────────────────
@@ -22,23 +29,31 @@ module.exports = grammar({
       token(choice(seq("#", /.*/), seq("//", /.*/))),
 
     // ── Separator ────────────────────────────────────────────────
-    separator: (_$) => "---",
+    // 至少 3 个 '-'，兼容 `----`。
+    separator: (_$) => token(prec(1, /-{3,}/)),
 
     // ── Header ───────────────────────────────────────────────────
     header: ($) => seq($.name_field, repeat(choice($.rule_field, $.enable_field))),
 
     name_field: ($) =>
-      seq("name", ":", field("name", choice($.path, $.identifier))),
+      seq("name", ":", field("name", choice($.name_path, $.identifier))),
 
-    enable_field: ($) => seq("enable", ":", $.boolean),
+    // `enable` 与 rule matcher 在 header 里可能同时合法（例如 matcher 名叫 enable），
+    // 提高关键字优先级，避免被当成 rule matcher 吞掉。
+    enable_field: ($) => seq(token(prec(3, "enable")), ":", $.boolean),
 
-    rule_field: ($) =>
-      seq(
-        "rule",
-        ":",
-        choice($.path, $.identifier),
-        repeat(choice($.path, $.identifier)),
-      ),
+    rule_field: ($) => seq("rule", ":", field("rules", $.rule_list)),
+
+    // set 名：允许 '-' 与 '/'，不允许 '.'（'.' 保留为 set.item 限定符）。
+    name_path: (_$) => token(prec(2, /[a-zA-Z_\/][a-zA-Z0-9_\/\-]+/)),
+
+    // 一行内的若干 rule matcher：允许 '-'、'.'、'*'，与 WPL 对齐。
+    // 每个 matcher 是独立 token，换行只是 extras，因此也支持多行书写；
+    // 首字符不允许 '-'，所以不会把 `---` 分节线吞进 rule 列表。
+    rule_list: ($) => repeat1($.rule_matcher),
+
+    rule_matcher: (_$) =>
+      token(prec(2, /[a-zA-Z_\/][a-zA-Z0-9_.\-\/*]*/)),
 
     path: (_$) =>
       token(
@@ -47,6 +62,14 @@ module.exports = grammar({
           /(?:\/[a-zA-Z0-9_.\/\-*]+|[a-zA-Z_][a-zA-Z0-9_\-*]*[.\/][a-zA-Z0-9_.\/\-*]+)/,
         ),
       ),
+
+    // ── Item sections ────────────────────────────────────────────
+    // `[[key]]` 独占一行，后接 1..N 条 aggregate item。
+    item: ($) =>
+      seq("[[", field("key", $.item_key), "]]", repeat1($.aggregate_item)),
+
+    // item key：不得包含 '.'（'.' 保留为 `set.item` 限定符）。
+    item_key: (_$) => token(/[A-Za-z0-9_\-\/]+/),
 
     // ── Static Blocks ──────────────────────────────────────────────
     static_block: ($) =>

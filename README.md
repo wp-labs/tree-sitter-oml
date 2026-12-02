@@ -14,15 +14,24 @@ An OML file is divided into sections separated by `---`:
 <header>
 ---
 <static blocks>
+
+# legacy: one implicit output
 <mapping rules>
 ---
 <privacy configuration>
+
+# or: N named outputs
+[[item_a]]
+<mapping rules>
+[[item_b]]
+<mapping rules>
 ```
 
-- **Header** — declares the mapping name, matching rule, and enable flag
-- **Static blocks** — compile-time constants
+- **Header** — declares the set name, matching rule, and enable flag
+- **Static blocks** — compile-time constants, shared by every item
+- **Item sections** — optional `[[key]]` sections, each producing one output record
 - **Mapping rules** — the main data transformation logic
-- **Privacy section** — optional field-level privacy masking
+- **Privacy section** — optional field-level privacy masking (legacy form)
 
 ## Language Features
 
@@ -33,6 +42,28 @@ name : csv_example
 rule : /csv/data
 enable : true
 ```
+
+### Multi-output item sections
+
+A single WPL rule can be subscribed by one OML set, and that set can produce
+multiple outputs:
+
+```oml
+name : web_outputs
+rule : abc-1 /nginx/*
+---
+[[access]]
+uri = read(request_uri) ;
+status = read(status) ;
+
+[[auth]]
+user = read(remote_user) ;
+```
+
+Item keys must match `[A-Za-z0-9_-/]+` and must not contain `.`, because `.`
+is reserved for the qualified name `set.item` (e.g. `web_outputs.access`).
+A file without `[[...]]` keeps the legacy behavior: one implicit item whose
+qualified name is the set name.
 
 ### Data Extraction
 
@@ -130,7 +161,7 @@ name, pinying = select name, pinying from example where pinying = read(py) ;
 
 ### Data Types
 
-`auto`, `chars`, `digit`, `float`, `bool`, `ip`, `ip_net`, `domain`, `url`, `time`, `time_iso`, `time_3339`, `time_2822`, `time_timestamp`, `time_clf`, `time/<format>`, `array`, `array/<type>`, `obj`, `json`, `kv`, `base64`.
+`auto`, `chars`, `digit`, `float`, `bool`, `ip`, `ip_net`, `domain`, `url`, `time`, `time_iso`, `time_3339`, `time_2822`, `time_timestamp`, `time/clf`, `time/<format>`, `array`, `array/<type>`, `obj`, `json`, `kv`, `base64`.
 
 ### Privacy Masking
 

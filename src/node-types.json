@@ -358,6 +358,32 @@
     }
   },
   {
+    "type": "item",
+    "named": true,
+    "fields": {
+      "key": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "item_key",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "aggregate_item",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "keys_arg",
     "named": true,
     "fields": {},
@@ -524,7 +550,7 @@
             "named": true
           },
           {
-            "type": "path",
+            "type": "name_path",
             "named": true
           }
         ]
@@ -675,17 +701,29 @@
   {
     "type": "rule_field",
     "named": true,
+    "fields": {
+      "rules": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "rule_list",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "rule_list",
+    "named": true,
     "fields": {},
     "children": {
       "multiple": true,
       "required": true,
       "types": [
         {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "path",
+          "type": "rule_matcher",
           "named": true
         }
       ]
@@ -694,6 +732,7 @@
   {
     "type": "source_file",
     "named": true,
+    "root": true,
     "fields": {},
     "children": {
       "multiple": true,
@@ -705,6 +744,10 @@
         },
         {
           "type": "header",
+          "named": true
+        },
+        {
+          "type": "item",
           "named": true
         },
         {
@@ -1193,7 +1236,15 @@
     "named": false
   },
   {
+    "type": "[[",
+    "named": false
+  },
+  {
     "type": "]",
+    "named": false
+  },
+  {
+    "type": "]]",
     "named": false
   },
   {
@@ -1238,7 +1289,8 @@
   },
   {
     "type": "comment",
-    "named": true
+    "named": true,
+    "extra": true
   },
   {
     "type": "contains",
@@ -1345,6 +1397,10 @@
     "named": false
   },
   {
+    "type": "item_key",
+    "named": true
+  },
+  {
     "type": "json",
     "named": false
   },
@@ -1389,6 +1445,10 @@
     "named": false
   },
   {
+    "type": "name_path",
+    "named": true
+  },
+  {
     "type": "not",
     "named": false
   },
@@ -1422,11 +1482,11 @@
   },
   {
     "type": "path",
-    "named": false
+    "named": true
   },
   {
     "type": "path",
-    "named": true
+    "named": false
   },
   {
     "type": "pipe",
@@ -1487,6 +1547,10 @@
   {
     "type": "rule",
     "named": false
+  },
+  {
+    "type": "rule_matcher",
+    "named": true
   },
   {
     "type": "s",

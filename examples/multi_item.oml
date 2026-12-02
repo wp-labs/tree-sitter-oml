@@ -1,0 +1,15 @@
+name : web_outputs
+rule : abc-1 /nginx/*
+---
+
+static {
+    HOST = chars("web-01");
+}
+
+[[x]]
+uri : chars = read(request_uri) ;
+host : chars = HOST ;
+
+[[y]]
+user : chars = read(remote_user) ;
+host : chars = HOST ;

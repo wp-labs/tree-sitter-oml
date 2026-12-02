@@ -58,6 +58,7 @@ enum Symbol {
     FatArrow,
     Pipe,
     Separator,
+    ItemHeader,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,11 +84,13 @@ fn tokenize(input: &str) -> Result<Vec<Token>, OmlFormatError> {
     let input_len = input.len();
 
     let mut consecutive_newlines = 0u32;
+    let mut at_line_start = true;
     while let Some((idx, ch)) = iter.next() {
         if ch.is_whitespace() {
             if ch == '\n' {
                 line = line.saturating_add(1);
                 consecutive_newlines += 1;
+                at_line_start = true;
             }
             continue;
         }
@@ -100,6 +103,8 @@ fn tokenize(input: &str) -> Result<Vec<Token>, OmlFormatError> {
             });
         }
         consecutive_newlines = 0;
+        let token_at_line_start = at_line_start;
+        at_line_start = false;
 
         if ch == '#' {
             let start = idx;
@@ -138,18 +143,56 @@ fn tokenize(input: &str) -> Result<Vec<Token>, OmlFormatError> {
             continue;
         }
 
-        if ch == '-' {
-            let mut lookahead = iter.clone();
-            if matches!(lookahead.next().map(|(_, c)| c), Some('-'))
-                && matches!(lookahead.next().map(|(_, c)| c), Some('-'))
-            {
-                tokens.push(Token {
-                    kind: TokenKind::Symbol(Symbol::Separator),
-                    text: "---".to_string(),
+        // `[[key]]` item header：仅行首识别，整段作为单个 token。
+        if token_at_line_start && ch == '[' && matches!(iter.peek().map(|(_, c)| *c), Some('[')) {
+            let start = idx;
+            iter.next(); // 第二个 '['
+            let mut end = None;
+            while let Some((_, c)) = iter.next() {
+                if c == ']' {
+                    if let Some(&(j, ']')) = iter.peek() {
+                        end = Some(j + 1);
+                        iter.next();
+                        break;
+                    }
+                }
+            }
+            let Some(end) = end else {
+                return Err(OmlFormatError::UnclosedBracket {
+                    open: '[',
+                    close: ']',
                     line,
                 });
-                iter.next();
-                iter.next();
+            };
+            tokens.push(Token {
+                kind: TokenKind::Symbol(Symbol::ItemHeader),
+                text: input[start..end].to_string(),
+                line,
+            });
+            continue;
+        }
+
+        if ch == '-' {
+            let mut lookahead = iter.clone();
+            let mut count = 1usize;
+            while let Some(&(_, c)) = lookahead.peek() {
+                if c == '-' {
+                    lookahead.next();
+                    count += 1;
+                } else {
+                    break;
+                }
+            }
+            if count >= 3 {
+                let start = idx;
+                for _ in 1..count {
+                    iter.next();
+                }
+                tokens.push(Token {
+                    kind: TokenKind::Symbol(Symbol::Separator),
+                    text: input[start..idx + count].to_string(),
+                    line,
+                });
                 continue;
             }
         }
@@ -409,7 +452,7 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
         let next = tokens.get(i + 1);
 
         match &token.kind {
-            TokenKind::Symbol(Symbol::Separator) => {
+            TokenKind::Symbol(Symbol::Separator) | TokenKind::Symbol(Symbol::ItemHeader) => {
                 if !line_empty {
                     newline(&mut out, &mut line_empty);
                 }
@@ -598,7 +641,10 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
                     &token.text,
                 );
             }
-            TokenKind::Symbol(Symbol::Separator) | TokenKind::Comment | TokenKind::BlankLine => {}
+            TokenKind::Symbol(Symbol::Separator)
+            | TokenKind::Symbol(Symbol::ItemHeader)
+            | TokenKind::Comment
+            | TokenKind::BlankLine => {}
         }
 
         i += 1;
@@ -836,6 +882,22 @@ timestamp = read(timestamp);
 name : fmt_test
 ---
 message = fmt(\"{}-{}\", @user, read(city));
+";
+        assert_eq!(format(input).unwrap(), expected);
+    }
+
+    #[test]
+    fn formats_multi_item_set() {
+        let input =
+            "name:web_outputs\nrule:abc-1\n---\n[[x]]\nuri=read(uri);\n[[y]]\nuser=read(user);\n";
+        let expected = "\
+name : web_outputs
+rule : abc-1
+---
+[[x]]
+uri = read(uri);
+[[y]]
+user = read(user);
 ";
         assert_eq!(format(input).unwrap(), expected);
     }

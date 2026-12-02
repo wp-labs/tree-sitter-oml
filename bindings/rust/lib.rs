@@ -166,6 +166,83 @@ asset_name = select org_name from v_asset where ip = geo_lookup(read(sip));
     }
 
     #[test]
+    fn parses_multi_item_example() {
+        let code = include_str!("../../examples/multi_item.oml");
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&super::language())
+            .expect("Error loading OML grammar");
+        let tree = parser.parse(code, None).expect("parse multi_item.oml");
+        let root = tree.root_node();
+        assert!(!root.has_error(), "parse errors: {}", root.to_sexp());
+
+        let mut cursor = root.walk();
+        let items: Vec<_> = root
+            .children(&mut cursor)
+            .filter(|node| node.kind() == "item")
+            .collect();
+        assert_eq!(items.len(), 2, "{} ", root.to_sexp());
+    }
+
+    #[test]
+    fn parses_item_section_with_trailing_separator() {
+        let code = r#"
+name : web_outputs
+rule : abc-1
+---
+[[x]]
+a = read(a) ;
+---
+"#;
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&super::language())
+            .expect("Error loading OML grammar");
+        let tree = parser.parse(code, None).expect("parse trailing separator");
+        let root = tree.root_node();
+        assert!(!root.has_error(), "parse errors: {}", root.to_sexp());
+    }
+
+    #[test]
+    fn parses_header_with_enable_after_rule() {
+        let code = r#"name : web_outputs
+rule :
+    sxf_firewall/fw_botnet_log
+    abc-1
+enable : true
+---
+[[x]]
+enable = read(enable) ;
+"#;
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&super::language())
+            .expect("Error loading OML grammar");
+        let tree = parser.parse(code, None).expect("parse header with enable");
+        let root = tree.root_node();
+        assert!(!root.has_error(), "parse errors: {}", root.to_sexp());
+
+        fn collect_rule_matchers(node: tree_sitter::Node, code: &[u8], out: &mut Vec<String>) {
+            if node.kind() == "rule_matcher" {
+                out.push(node.utf8_text(code).expect("valid UTF-8").to_string());
+            }
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                collect_rule_matchers(child, code, out);
+            }
+        }
+
+        let mut matchers = Vec::new();
+        collect_rule_matchers(root, code.as_bytes(), &mut matchers);
+        assert_eq!(
+            matchers,
+            ["sxf_firewall/fw_botnet_log", "abc-1"],
+            "{}",
+            root.to_sexp()
+        );
+    }
+
+    #[test]
     fn test_editor_assets_exported() {
         assert!(super::COMPLETION_BUNDLE.contains("\"language\": \"oml\""));
         assert!(super::EDITOR_ASSET_MANIFEST.contains("\"language_id\": \"oml\""));
