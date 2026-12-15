@@ -102,6 +102,7 @@ module.exports = grammar({
         $.pipe_expr,
         $.fmt_expr,
         $.object_expr,
+        $.array_expr,
         $.collect_expr,
         $.match_expr,
         $.sql_expr,
@@ -138,9 +139,20 @@ module.exports = grammar({
         "option",
         ":",
         "[",
-        $.identifier,
-        repeat(seq(",", $.identifier)),
+        $._arg_name,
+        repeat(seq(",", $._arg_name)),
         "]",
+      ),
+
+    // `option:[field, "default"]` and `option:[content/body, body]` are both
+    // valid: the fallback may be a plain token, a path or a quoted string.
+    _arg_name: ($) =>
+      choice(
+        $.string,
+        $.path,
+        $.boolean,
+        $.number,
+        $.identifier,
       ),
 
     keys_arg: ($) =>
@@ -171,8 +183,28 @@ module.exports = grammar({
       ),
 
     // ── Value expression ─────────────────────────────────────────
+    // wp-oml reads the balanced parentheses content verbatim, so a literal may
+    // be an unquoted token such as `chars(linux-docker-container-stdout)`,
+    // `chars(中危)` or even `chars(Wist Agent)`.
     value_expr: ($) =>
-      seq($.data_type, "(", $._literal, ")"),
+      seq($.data_type, "(", $._value_arg, ")"),
+
+    _value_arg: ($) =>
+      choice(
+        $.string,
+        $.path,
+        $.number,
+        $.ip_literal,
+        $.boolean,
+        $.identifier,
+        $.bare_value,
+      ),
+
+    // Verbatim parenthesis content, as wp-oml does. Higher precedence than
+    // `identifier` so that `chars(application::warp_ztna)` stays one token
+    // instead of splitting at `::`.
+    bare_value: (_$) =>
+      token(prec(1, /[^()"'\,\]\n]+/)),
 
     // ── Data types ───────────────────────────────────────────────
     data_type: (_$) =>
@@ -215,17 +247,32 @@ module.exports = grammar({
     at_ref: ($) => seq("@", $.identifier),
 
     // ── Pipe expression ──────────────────────────────────────────
+    // The source of a pipe is not only `read`/`take`/`@ref`: wp-oml also allows
+    // `access_direct(read(a), read(b)) | fun` and plain function calls, so the
+    // source uses the same expression set as an assignment right-hand side.
     pipe_expr: ($) =>
       seq(
         optional("pipe"),
-        $.var_get,
+        $.pipe_source,
         "|",
         $.pipe_fun,
         repeat(seq("|", $.pipe_fun)),
       ),
 
+    pipe_source: ($) =>
+      choice(
+        $.var_get,
+        $.access_direct_call,
+        $.fun_call,
+      ),
+
+    access_direct_call: ($) =>
+      seq("access_direct", "(", $.var_get, ",", $.var_get, ")"),
+
     pipe_fun: ($) =>
       choice(
+        // Functions taking arguments. Longer names must come first so that
+        // `Time::to_ts_ms` is not parsed as `Time::to_ts`.
         seq("nth", "(", $.number, ")"),
         seq("get", "(", $.identifier, repeat(seq("/", $.identifier)), ")"),
         seq("base64_decode", "(", optional($.identifier), ")"),
@@ -245,34 +292,56 @@ module.exports = grammar({
           choice("ms", "us", "ss", "s"),
           ")",
         ),
+        seq("Time::to_ts_ms", "(", $.number, ")"),
+        seq("Time::to_ts_us", "(", $.number, ")"),
+        seq("Time::to_ts", "(", $.number, ")"),
+        seq("Time::from_ts_ms", "(", $.number, ")"),
+        seq("Time::from_ts_us", "(", $.number, ")"),
+        seq("Time::from_ts", "(", $.number, ")"),
+        seq("on_fail", "(", optional($.string), ")"),
         seq("starts_with", "(", $.string, ")"),
         seq("map_to", "(", choice($.string, $.number, $.boolean), ")"),
+        seq("intranet_replace", "(", optional($.string), ")"),
+        // Bare functions.
         "base64_encode",
         "html_escape",
         "html_unescape",
         "str_escape",
         "json_escape",
         "json_unescape",
-        "Time::to_ts",
-        "Time::to_ts_ms",
-        "Time::to_ts_us",
         "to_json",
         "to_str",
         "skip_empty",
         "ip4_to_int",
+        "ip_to_biguint",
+        "intranet_ip",
+        "hex_decode",
+        "hex_encode",
         "extract_main_word",
         "extract_subject_object",
+        "Time::to_ts_ms",
+        "Time::to_ts_us",
+        "Time::to_ts",
+        "Time::from_ts_ms",
+        "Time::from_ts_us",
+        "Time::from_ts",
       ),
 
     // ── Object expression ────────────────────────────────────────
     object_expr: ($) =>
       seq("object", "{", repeat1($.map_item), "}"),
 
+    // A member of `object { ... }` / `array { ... }`. The right-hand side
+    // mirrors `oml_sub_acq` in the runtime parser (wp-oml), which accepts
+    // nested object / array literals and pipe expressions in addition to the
+    // usual take / read / value / function forms. Omitting pipe here used to
+    // turn whole object blocks into ERROR nodes, which is why they lost
+    // highlighting in the editor.
     map_item: ($) =>
       seq(
         $.map_targets,
         "=",
-        choice($.take_expr, $.read_expr, $.value_expr, $.fun_call, $.identifier),
+        $._eval,
         optional(";"),
       ),
 
@@ -282,6 +351,13 @@ module.exports = grammar({
         repeat(seq(",", $.identifier)),
         optional(seq(":", $.data_type)),
       ),
+
+    // `array { <item> ; <item> }` — items are object literals or plain values.
+    array_expr: ($) =>
+      seq("array", "{", repeat1($.array_item), "}"),
+
+    array_item: ($) =>
+      seq($._eval, optional(";")),
 
     // ── Collect expression ───────────────────────────────────────
     collect_expr: ($) => seq("collect", $.var_get),
@@ -359,18 +435,49 @@ module.exports = grammar({
       ),
 
     // ── SQL expression ───────────────────────────────────────────
+    // Mirrors `oml_sql` in wp-oml: `select <cols> from <table> where <cond>`
+    // followed by optional `order by <cols>` and `limit <n>`. Table and column
+    // names are dotted identifiers (`asset.v_asset_subject_exclude_biz`), and
+    // conditions may compare against `@ref` variables.
     sql_expr: ($) =>
       seq(
-        "select",
+        $.sql_select,
         $.sql_columns,
-        "from",
-        $.identifier,
-        "where",
+        $.sql_from,
+        $.sql_table,
+        $.sql_where,
         $.sql_condition,
+        optional($.sql_order_by),
+        optional($.sql_limit),
       ),
 
+    // SQL keywords must beat `rule_matcher` (prec 2); otherwise the lexer reads
+    // `from` / `where` as rule path tokens.
+    sql_select: (_$) => token(prec(3, "select")),
+    sql_from: (_$) => token(prec(3, "from")),
+    sql_where: (_$) => token(prec(3, "where")),
+
     sql_columns: ($) =>
-      choice("*", seq($.identifier, repeat(seq(",", $.identifier)))),
+      choice("*", seq($.sql_column, repeat(seq(",", $.sql_column)))),
+
+    sql_column: ($) => field("name", $.sql_qualified_name),
+
+    sql_table: ($) => field("name", $.sql_qualified_name),
+
+    sql_qualified_name: (_$) =>
+      token(/[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/),
+
+    sql_order_by: ($) =>
+      seq(
+        "order",
+        "by",
+        seq($.sql_column, optional($.sql_order_direction)),
+        repeat(seq(",", $.sql_column, optional($.sql_order_direction))),
+      ),
+
+    sql_order_direction: (_$) => choice("asc", "desc"),
+
+    sql_limit: ($) => seq("limit", $.number),
 
     sql_condition: ($) =>
       prec.left(seq($._sql_term, repeat(seq(choice("and", "or"), $._sql_term)))),
@@ -383,18 +490,20 @@ module.exports = grammar({
       ),
 
     sql_comparison: ($) =>
-      seq($.identifier, $.sql_op, $._sql_rhs),
+      seq($.sql_column, $.sql_op, $._sql_rhs),
 
-    sql_op: (_$) => choice("=", "!=", "<", ">", "<=", ">="),
+    sql_op: (_$) => choice("=", "!=", "<>", "<", ">", "<=", ">=", "like"),
 
     _sql_rhs: ($) =>
       choice(
         $.sql_fun_call,
+        $.at_ref,
         $.read_expr,
         $.take_expr,
         $.fun_call,
         $.string,
         $.number,
+        $.sql_qualified_name,
       ),
 
     sql_fun_call: ($) =>
