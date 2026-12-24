@@ -445,6 +445,7 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
     let mut brace_level = 0usize;
     let mut just_had_blank_line = false;
     let mut multiline_rule_values = 0usize;
+    let mut compact_fallback_depth = 0usize;
 
     let mut i = 0usize;
     while i < tokens.len() {
@@ -504,21 +505,36 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
         just_had_blank_line = false;
         match &token.kind {
             TokenKind::Symbol(Symbol::LBrace) => {
+                let compact = is_compact_fallback_brace(tokens, i);
                 if needs_space_before(token, tokens.get(i.wrapping_sub(1))) {
                     write_raw(&mut out, &mut line_empty, " ");
                 }
                 write_token(&mut out, &mut line_empty, indent, indent_spaces, "{");
-                newline(&mut out, &mut line_empty);
-                indent += 1;
                 brace_level += 1;
+                if compact {
+                    compact_fallback_depth += 1;
+                    write_raw(&mut out, &mut line_empty, " ");
+                } else {
+                    newline(&mut out, &mut line_empty);
+                    indent += 1;
+                }
             }
             TokenKind::Symbol(Symbol::RBrace) => {
+                let compact = compact_fallback_depth > 0;
                 brace_level = brace_level.saturating_sub(1);
-                indent = indent.saturating_sub(1);
-                if !line_empty {
-                    newline(&mut out, &mut line_empty);
+                if compact {
+                    compact_fallback_depth = compact_fallback_depth.saturating_sub(1);
+                    if !out.ends_with(' ') && !out.ends_with('{') {
+                        write_raw(&mut out, &mut line_empty, " ");
+                    }
+                    write_raw(&mut out, &mut line_empty, "}");
+                } else {
+                    indent = indent.saturating_sub(1);
+                    if !line_empty {
+                        newline(&mut out, &mut line_empty);
+                    }
+                    write_token(&mut out, &mut line_empty, indent, indent_spaces, "}");
                 }
-                write_token(&mut out, &mut line_empty, indent, indent_spaces, "}");
                 if matches!(
                     next.map(|t| &t.kind),
                     Some(TokenKind::Symbol(Symbol::Semicolon))
@@ -532,7 +548,9 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
             }
             TokenKind::Symbol(Symbol::Semicolon) => {
                 write_raw(&mut out, &mut line_empty, ";");
-                newline(&mut out, &mut line_empty);
+                if compact_fallback_depth == 0 {
+                    newline(&mut out, &mut line_empty);
+                }
             }
             TokenKind::Symbol(Symbol::Comma) => {
                 write_raw(&mut out, &mut line_empty, ",");
@@ -590,6 +608,12 @@ fn format_tokens(tokens: &[Token], indent_spaces: usize) -> String {
                     write_raw(&mut out, &mut line_empty, ":");
                     write_raw(&mut out, &mut line_empty, " ");
                 } else {
+                    if is_wildcard_type_colon(tokens, i)
+                        && !out.ends_with(' ')
+                        && !out.ends_with('\n')
+                    {
+                        write_raw(&mut out, &mut line_empty, " ");
+                    }
                     write_raw(&mut out, &mut line_empty, ":");
                     write_raw(&mut out, &mut line_empty, " ");
                 }
@@ -734,6 +758,55 @@ fn is_top_level_header(
 
 fn is_match_prefix(prev: Option<&Token>) -> bool {
     matches!(prev.map(|t| t.text.as_str()), Some("match"))
+}
+
+fn is_wildcard_type_colon(tokens: &[Token], index: usize) -> bool {
+    matches!(
+        tokens
+            .get(index.wrapping_sub(1))
+            .map(|token| token.text.as_str()),
+        Some("_")
+    )
+}
+
+/// `{ _ : chars("") }` default bodies stay on one line; `object { ... }` still expands.
+fn is_compact_fallback_brace(tokens: &[Token], brace_index: usize) -> bool {
+    let mut j = brace_index + 1;
+    while j < tokens.len()
+        && matches!(
+            tokens[j].kind,
+            TokenKind::Comment | TokenKind::BlankLine
+        )
+    {
+        j += 1;
+    }
+    if !matches!(
+        tokens.get(j),
+        Some(Token {
+            kind: TokenKind::Word,
+            text,
+            ..
+        }) if text == "_"
+    ) {
+        return false;
+    }
+
+    let mut depth = 1usize;
+    let mut k = brace_index + 1;
+    while k < tokens.len() {
+        match &tokens[k].kind {
+            TokenKind::Symbol(Symbol::LBrace) => return false,
+            TokenKind::Symbol(Symbol::RBrace) => {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    false
 }
 
 fn needs_space_before(current: &Token, prev: Option<&Token>) -> bool {
@@ -920,11 +993,25 @@ values: obj = object {
     fn supports_custom_indent_and_fallback() {
         let input = "name : x\n---\na=read() { _ : chars(FALLBACK) } ;\n";
         let formatted = format_with_indent(input, 2).unwrap();
-        assert!(formatted.contains("  _: chars(FALLBACK)"));
+        assert_eq!(
+            formatted,
+            "name : x\n---\na = read() { _ : chars(FALLBACK) };\n"
+        );
         assert_eq!(
             format_or_original("name : x\n---\na = "),
             "name : x\n---\na = "
         );
+    }
+
+    #[test]
+    fn keeps_default_body_on_one_line() {
+        let input = "name : x\n---\ntenant_id = read(tenant_id) {\n    _: chars(\"\");\n};\n";
+        let expected = "\
+name : x
+---
+tenant_id = read(tenant_id) { _ : chars(\"\"); };
+";
+        assert_eq!(format(input).unwrap(), expected);
     }
 
     #[test]
